@@ -1,4 +1,3 @@
-using System.Globalization;
 using Microsoft.Extensions.Logging;
 using Quartz;
 
@@ -14,9 +13,6 @@ public sealed class SavingSessionJob(
 {
     // Weekend happy hours are deliberately left out: booking one spends Octopus tokens
     private static readonly HashSet<string> JoinableTypes = ["TURN_DOWN", "TURN_UP"];
-
-    private static readonly TimeZoneInfo? London =
-        TimeZoneInfo.TryFindSystemTimeZoneById("Europe/London", out var zone) ? zone : null;
 
     // The last sign-up error notified, so a persistent failure notifies once rather than every run (jobs are created per run)
     private static string? _notifiedSignUpError;
@@ -109,11 +105,8 @@ public sealed class SavingSessionJob(
     // e.g. "Turn down Tue 2 Dec 17:00-18:00", in UK time (UTC, marked as such, if the time zone isn't available)
     private static string Describe(SavingSessionEvent savingSession)
     {
-        var starts = London is null ? savingSession.StartsAt.ToUniversalTime() : TimeZoneInfo.ConvertTime(savingSession.StartsAt, London);
-        var ends = London is null ? savingSession.EndsAt.ToUniversalTime() : TimeZoneInfo.ConvertTime(savingSession.EndsAt, London);
         var type = savingSession.EventType.Replace('_', ' ').ToLowerInvariant();
         type = char.ToUpperInvariant(type[0]) + type[1..];
-        var suffix = London is null ? " UTC" : "";
-        return string.Create(CultureInfo.InvariantCulture, $"{type} {starts:ddd d MMM HH:mm}-{ends:HH:mm}{suffix}");
+        return $"{type} {UkTime.Range(savingSession.StartsAt, savingSession.EndsAt)}";
     }
 }

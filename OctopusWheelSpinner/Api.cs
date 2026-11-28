@@ -60,7 +60,7 @@ public static class Api
             o.AddDocumentTransformer((document, _, _) =>
             {
                 document.Info.Title = "Octopus Wheel Spinner";
-                document.Info.Description = "Health, recorded wheel of fortune spin attempts, recorded scratch card attempts and recorded Saving Sessions join attempts. The endpoints have no authentication.";
+                document.Info.Description = "Health, recorded wheel of fortune spin attempts, recorded scratch card attempts, recorded Saving Sessions join attempts, and manual Weekend Happy Hour booking. The endpoints have no authentication, and the Happy Hour booking endpoints spend Octopus tokens.";
                 return Task.CompletedTask;
             });
             // fuel binds through FuelFilter, which the generator can only describe as a string
@@ -172,6 +172,8 @@ public static class Api
                 "Returns the recorded attempts to join Saving Sessions events, newest first, with a summary. There is one " +
                 "attempt per event. The summary applies the `success` filter but ignores `limit`.")
             .ProducesValidationProblem();
+
+        app.MapHappyHours();
 
         return app;
     }

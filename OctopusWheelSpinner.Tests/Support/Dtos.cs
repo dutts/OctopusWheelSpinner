@@ -13,6 +13,12 @@ public sealed record SavingSessionSummaryDto(int Attempts, int Successful, int F
 
 public sealed record SavingSessionAttemptDto(long Id, string EventCode, string EventType, int? RewardPerKwh, bool Success, string? Error);
 
+public sealed record HappyHoursDto(int? TokenBalance, List<HappyHourSlotDto> Slots);
+
+public sealed record HappyHourSlotDto(string Code, DateTimeOffset StartsAt, DateTimeOffset EndsAt, string Status, int? TokenCost, string? Capacity, bool Booked);
+
+public sealed record HappyHourBookingDto(string Code, bool Booked);
+
 public sealed record SpinsDto(SpinSummaryDto Summary, List<SpinAttemptDto> Attempts);
 
 public sealed record SpinSummaryDto(int Attempts, int Successful, int Failed, long TotalPointsWon);

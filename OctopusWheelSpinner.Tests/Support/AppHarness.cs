@@ -100,6 +100,22 @@ public sealed class AppHarness : IAsyncDisposable
 
     public Task<HttpResponseMessage> GetRawAsync(string path) => _http.GetAsync(path, TestContext.Current.CancellationToken);
 
+    public Task<HappyHoursDto> GetHappyHoursAsync() => GetAsync<HappyHoursDto>("/happy-hours");
+
+    /// <summary>The origin the app is reached at, as a browser would send it in an Origin header.</summary>
+    public string Origin => _http.BaseAddress!.GetLeftPart(UriPartial.Authority);
+
+    /// <summary>Sends a request with the given headers, for the endpoints that write.</summary>
+    public async Task<HttpResponseMessage> SendRawAsync(HttpMethod method, string path, params (string Name, string Value)[] headers)
+    {
+        using var request = new HttpRequestMessage(method, path);
+        foreach (var (name, value) in headers) request.Headers.TryAddWithoutValidation(name, value);
+        return await _http.SendAsync(request, TestContext.Current.CancellationToken);
+    }
+
+    public static async Task<T> ReadAsync<T>(HttpResponseMessage response) =>
+        (await response.Content.ReadFromJsonAsync<T>(Json, TestContext.Current.CancellationToken))!;
+
     private async Task<T> GetAsync<T>(string path) =>
         (await _http.GetFromJsonAsync<T>(path, Json, TestContext.Current.CancellationToken))!;
 

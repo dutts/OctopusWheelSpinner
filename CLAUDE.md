@@ -54,7 +54,7 @@ every second, or to a never-firing date, so nothing waits on real time. App logs
   one ntfy summary per run (plus one for the campaign sign-up). A failed sign-up is retried every run but each distinct
   error is notified only once (a static field, since Quartz creates the job per run).
 - **`OctopusClient`** talks to two GraphQL endpoints: `api.octopus.energy` to exchange the API key for a Kraken token
-  (cached until ~5 min before expiry), and `api.backend.octopus.energy` for the wheel-of-fortune query/mutation. Both URLs
+  (cached until ~5 min before expiry, in static fields shared by every instance, because the typed client is created per job run and per HTTP request), and `api.backend.octopus.energy` for the wheel-of-fortune query/mutation. Both URLs
   come from `OctopusOptions` and can be overridden with `OCTOPUS_API_URL`/`OCTOPUS_BACKEND_URL` (used by the tests to
   point at a mock; `OctopusHealth` probes the configured URLs too). Queries
   are built by string interpolation (raw `$$"""` literals). GraphQL `errors` become `OctopusApiException`; `SpinAsync`
@@ -73,6 +73,10 @@ every second, or to a never-firing date, so nothing waits on real time. App logs
   - `limit`'s range is enforced by `AddValidation()`. Bind failures (`limit=abc`) throw via `ThrowOnBadRequest` so the
     exception handler returns a 400 problem naming the parameter; without that they are an empty 400, and without the
     `StatusCodeSelector` a 500 that is logged as an error.
+- **`HappyHours.cs`** holds the `/happy-hours` endpoints. `POST`/`DELETE /happy-hours/{code}/booking` are the only writes: they
+  spend tokens, so `SameOriginFilter` requires `X-Requested-With: OctopusWheelSpinner` and a matching `Origin` (no CORS),
+  and the `code` must match `^[A-Z0-9_]{1,64}$` and be a current Happy Hour from a fresh fetch before it is interpolated
+  into GraphQL. `SavingSessionJob` still never books them.
 - **`OctopusHealth`** is the Octopus reachability `/health` reports: a background probe (`OctopusClient.CheckConnectivityAsync`)
   cached for 30s so the request never waits on Octopus, logging only status changes.
 - **`SpinStore`** uses `Microsoft.Data.Sqlite` directly with hand-written SQL, opening a connection per call. The
@@ -101,6 +105,9 @@ every second, or to a never-firing date, so nothing waits on real time. App logs
 
 The live instance is at `https://octopuswheelspinner.dutton.family` (`octopus.dutton.family` also still works). From the
 internet, through Cloudflare, every path, including `/health`, redirects unauthenticated requests (302) to a sign-in
-gateway, so curl can't reach the app without a session. On the home LAN the name resolves to the swarm directly and the
-gateway is bypassed, so every endpoint answers without signing in there. The app has no authentication of its own,
-which is why its endpoints must stay read-only and never return the API key or account details.
+gateway, so curl can't reach the app without a session. On the home LAN the name resolves to the swarm directly, where
+Authelia is bypassed for most apps; this one is listed in the host-side Authelia config beside swarmpit, traefik and
+dozzle, so it requires sign-in on the LAN too (302, or 303 for a `POST`). Keep it there. The app has no authentication of its
+own, and its only write endpoints are the Happy Hour booking ones (`POST`/`DELETE /happy-hours/{code}/booking`), which
+spend Octopus tokens and are guarded by the `X-Requested-With`/`Origin` check; every other endpoint must stay read-only
+and never return the API key or account details.

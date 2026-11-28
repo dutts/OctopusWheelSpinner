@@ -17,11 +17,15 @@ public sealed record ActiveScratchcard(ScratchcardSession? Session, bool Already
 // Status is the raw ScratchcardStatus enum name, e.g. DID_NOT_WIN or PRIZE_NOT_YET_CLAIMED
 public sealed record ScratchResult(bool Success, string? Status, string? Prize, string? Error);
 
-// EventType is the raw eventType enum name (TURN_DOWN, TURN_UP or WEEKEND_HAPPY_HOUR), Status is UPCOMING, ONGOING or DONE
+// EventType is the raw eventType enum name (TURN_DOWN, TURN_UP or WEEKEND_HAPPY_HOUR), Status is UPCOMING, ONGOING or DONE.
+// TokenCost is only set for events that cost tokens (weekend happy hours). CapacityStatus is AVAILABLE, LOW or FULL, or null if unreported
 public sealed record SavingSessionEvent(
-    int Id, string Code, DateTimeOffset StartsAt, DateTimeOffset EndsAt, string Status, string EventType, int RewardPerKwh, bool DevEvent);
+    int Id, string Code, DateTimeOffset StartsAt, DateTimeOffset EndsAt, string Status, string EventType, int RewardPerKwh, bool DevEvent,
+    int? TokenCost, string? CapacityStatus);
 
-public sealed record SavingSessionsAccount(bool HasJoinedCampaign, bool CanJoinCampaign, List<string> MeterPoints, HashSet<int> JoinedEventIds);
+// TokenBalance is null when Octopus doesn't report one
+public sealed record SavingSessionsAccount(
+    bool HasJoinedCampaign, bool CanJoinCampaign, List<string> MeterPoints, HashSet<int> JoinedEventIds, int? TokenBalance);
 
 // Account is null when Octopus returns no Saving Sessions data for the account
 public sealed record SavingSessionsState(SavingSessionsAccount? Account, List<SavingSessionEvent> Events);
@@ -55,8 +59,11 @@ public sealed class OctopusClient(HttpClient http, OctopusOptions options)
             DefaultRequestHeaders = { { "User-Agent", UserAgent } }
         };
 
-    private string? _token;
-    private DateTimeOffset _tokenExpiry;
+    // Shared by every instance: the typed client is created per job run and per HTTP request, and without this each
+    // status page refresh would exchange the API key for a new token. One account per process, so static is enough
+    private static readonly SemaphoreSlim TokenLock = new(1, 1);
+    private static string? _token;
+    private static DateTimeOffset _tokenExpiry;
 
     public async Task<int> GetSpinsAllowedAsync(FuelType fuel, CancellationToken ct)
     {
@@ -119,7 +126,7 @@ public sealed class OctopusClient(HttpClient http, OctopusOptions options)
     public async Task<SavingSessionsState> GetSavingSessionsAsync(CancellationToken ct)
     {
         var data = await SendAsync($$"""
-            query { savingSessions { account(accountNumber: "{{options.AccountNumber}}") { hasJoinedCampaign canJoinCampaign eligibleMeterPoints { mpan } joinedEvents { eventId } } events { id code startAt endAt status eventType rewardPerKwhInOctoPoints devEvent } } }
+            query { savingSessions { account(accountNumber: "{{options.AccountNumber}}") { hasJoinedCampaign canJoinCampaign eligibleMeterPoints { mpan } tokenBalance joinedEvents { eventId } } events { id code startAt endAt status eventType rewardPerKwhInOctoPoints tokenCost capacityStatus devEvent } } }
             """, ct);
         var node = data["savingSessions"];
 
@@ -128,7 +135,8 @@ public sealed class OctopusClient(HttpClient http, OctopusOptions options)
                 a["hasJoinedCampaign"]?.GetValue<bool>() ?? false,
                 a["canJoinCampaign"]?.GetValue<bool>() ?? false,
                 (a["eligibleMeterPoints"]?.AsArray() ?? []).Select(m => m?["mpan"]?.GetValue<string>()).OfType<string>().ToList(),
-                (a["joinedEvents"]?.AsArray() ?? []).Select(e => e?["eventId"]?.GetValue<int>()).OfType<int>().ToHashSet())
+                (a["joinedEvents"]?.AsArray() ?? []).Select(e => e?["eventId"]?.GetValue<int>()).OfType<int>().ToHashSet(),
+                a["tokenBalance"]?.GetValue<int>())
             : null;
 
         var events = new List<SavingSessionEvent>();
@@ -143,7 +151,9 @@ public sealed class OctopusClient(HttpClient http, OctopusOptions options)
                 e["status"]!.GetValue<string>(),
                 e["eventType"]!.GetValue<string>(),
                 e["rewardPerKwhInOctoPoints"]?.GetValue<int>() ?? 0,
-                e["devEvent"]?.GetValue<bool>() ?? false));
+                e["devEvent"]?.GetValue<bool>() ?? false,
+                e["tokenCost"]?.GetValue<int>(),
+                e["capacityStatus"]?.GetValue<string>()));
         }
         return new SavingSessionsState(account, events);
     }
@@ -169,6 +179,39 @@ public sealed class OctopusClient(HttpClient http, OctopusOptions options)
         {
             await SendAsync($$"""
                 mutation { joinSavingSessionsEvent(input: { accountNumber: "{{options.AccountNumber}}", eventCode: "{{eventCode}}" }) { joinedEvent { eventId } } }
+                """, ct);
+            return new SavingSessionJoinResult(true, null);
+        }
+        catch (OctopusApiException ex)
+        {
+            return new SavingSessionJoinResult(false, ex.Message);
+        }
+    }
+
+    // Weekend happy hours cost tokens, so these are only ever called from the manual endpoints, never from a job.
+    // The caller must have checked eventCode against the codes Octopus returned: it is interpolated into the document
+    public async Task<SavingSessionJoinResult> BookHappyHourAsync(string eventCode, CancellationToken ct)
+    {
+        try
+        {
+            // __typename rather than a field: the booked event's type has no `code`
+            await SendAsync($$"""
+                mutation { bookSavingSessionsWeekendHappyHourEvent(input: { accountNumber: "{{options.AccountNumber}}", eventCode: "{{eventCode}}" }) { bookedEvent { __typename } } }
+                """, ct);
+            return new SavingSessionJoinResult(true, null);
+        }
+        catch (OctopusApiException ex)
+        {
+            return new SavingSessionJoinResult(false, ex.Message);
+        }
+    }
+
+    public async Task<SavingSessionJoinResult> CancelHappyHourAsync(string eventCode, CancellationToken ct)
+    {
+        try
+        {
+            await SendAsync($$"""
+                mutation { cancelSavingSessionsWeekendHappyHourBooking(input: { accountNumber: "{{options.AccountNumber}}", eventCode: "{{eventCode}}" }) { accountNumber } }
                 """, ct);
             return new SavingSessionJoinResult(true, null);
         }
@@ -233,22 +276,32 @@ public sealed class OctopusClient(HttpClient http, OctopusOptions options)
         return new ConnectivityCheck(results.Max(r => r.Status), errors.Count > 0 ? string.Join("; ", errors) : null);
     }
 
-    private async Task EnsureTokenAsync(CancellationToken ct)
+    private async Task<string> EnsureTokenAsync(CancellationToken ct)
     {
-        if (_token is not null && _tokenExpiry > DateTimeOffset.UtcNow.AddMinutes(5)) return;
+        await TokenLock.WaitAsync(ct);
+        try
+        {
+            if (_token is not null && _tokenExpiry > DateTimeOffset.UtcNow.AddMinutes(5)) return _token;
 
-        var query = $$"""mutation { obtainKrakenToken(input: { APIKey: "{{options.ApiKey}}" }) { token payload } }""";
-        var data = await PostAsync(options.TokenUrl, query, token: null, ct);
-        _token = data["obtainKrakenToken"]?["token"]?.GetValue<string>()
-                 ?? throw new OctopusApiException("Failed to obtain token");
-        var exp = data["obtainKrakenToken"]?["payload"]?["exp"]?.GetValue<long>();
-        _tokenExpiry = exp is null ? DateTimeOffset.UtcNow.AddMinutes(50) : DateTimeOffset.FromUnixTimeSeconds(exp.Value);
+            var query = $$"""mutation { obtainKrakenToken(input: { APIKey: "{{options.ApiKey}}" }) { token payload } }""";
+            var data = await PostAsync(options.TokenUrl, query, token: null, ct);
+            var token = data["obtainKrakenToken"]?["token"]?.GetValue<string>()
+                        ?? throw new OctopusApiException("Failed to obtain token");
+            var exp = data["obtainKrakenToken"]?["payload"]?["exp"]?.GetValue<long>();
+            _tokenExpiry = exp is null ? DateTimeOffset.UtcNow.AddMinutes(50) : DateTimeOffset.FromUnixTimeSeconds(exp.Value);
+            _token = token;
+            return token;
+        }
+        finally
+        {
+            TokenLock.Release();
+        }
     }
 
     private async Task<JsonNode> SendAsync(string query, CancellationToken ct)
     {
-        await EnsureTokenAsync(ct);
-        return await PostAsync(options.BackendUrl, query, _token, ct);
+        var token = await EnsureTokenAsync(ct);
+        return await PostAsync(options.BackendUrl, query, token, ct);
     }
 
     private async Task<JsonNode> PostAsync(Uri url, string query, string? token, CancellationToken ct)

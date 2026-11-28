@@ -48,6 +48,12 @@ th { color: var(--muted); font-weight: 600; font-size: .8rem; }
 .badge.ok { background: var(--ok-bg); color: var(--ok); }
 .badge.warn { background: var(--warn-bg); color: var(--warn); }
 .badge.bad { background: var(--bad-bg); color: var(--bad); }
+.day { font-size: .9rem; font-weight: 600; margin: 12px 0 4px; }
+.slot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 6px 0; border-bottom: 1px solid var(--border); }
+.slot .time { min-width: 110px; font-variant-numeric: tabular-nums; }
+.slot .spacer { flex: 1; }
+button:disabled { opacity: .5; cursor: not-allowed; }
+button:disabled:hover { border-color: var(--border); }
 .error { color: var(--bad); margin: 8px 0 0; }
 .empty { color: var(--muted); margin: 8px 0 0; }
 code { font: .85rem ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
@@ -120,6 +126,15 @@ code { font: .85rem ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
       <tbody></tbody>
     </table></div>
     <p class="empty" hidden>No Saving Sessions recorded yet</p>
+    <p class="error" hidden></p>
+  </section>
+
+  <section id="happy-hours">
+    <h2>Happy Hours</h2>
+    <p class="muted">Booking a Weekend Happy Hour spends tokens.</p>
+    <div class="tiles"></div>
+    <div class="slots"></div>
+    <p class="empty" hidden>No Happy Hour slots available</p>
     <p class="error" hidden></p>
   </section>
 </main>
@@ -312,18 +327,107 @@ async function loadSavingSessions() {
   }
 }
 
-async function refresh() {
-  await Promise.all([loadStatus(), loadSpins(), loadScratches(), loadSavingSessions()]);
+const timeFormat = new Intl.DateTimeFormat('en-GB', { timeStyle: 'short' });
+const dayFormat = new Intl.DateTimeFormat('en-GB', { dateStyle: 'full' });
+const CANCEL_CUTOFF_MS = 5 * 60 * 1000;
+
+function capacityBadge(capacity) {
+  switch (String(capacity).toUpperCase()) {
+    case 'AVAILABLE': return badge('Available', 'ok');
+    case 'LOW': return badge('Low', 'warn');
+    case 'FULL': return badge('Full', 'bad');
+    default: return null;
+  }
+}
+
+// "Sunday 29 November" from the full date format, which has a comma and the year
+function dayLabel(iso) { return dayFormat.format(new Date(iso)).replace(',', '').replace(/ \d{4}$/, ''); }
+
+function setHappyHourError(message) {
+  const p = $('.error', $('#happy-hours'));
+  p.textContent = message || '';
+  p.hidden = !message;
+}
+
+async function changeBooking(slot, button) {
+  button.disabled = true;
+  try {
+    const response = await fetch('/happy-hours/' + encodeURIComponent(slot.code) + '/booking', {
+      method: slot.booked ? 'DELETE' : 'POST',
+      headers: { Accept: 'application/json', 'X-Requested-With': 'OctopusWheelSpinner' }
+    });
+    if (!response.ok) {
+      let detail = '';
+      try { detail = (await response.json()).detail || ''; } catch { /* not JSON */ }
+      throw new Error(detail || 'HTTP ' + response.status);
+    }
+    setHappyHourError(null);
+  } catch (e) {
+    setHappyHourError(e.message);
+  }
+  await loadHappyHours(true);
+}
+
+function slotRow(slot, tokenBalance) {
+  const starts = new Date(slot.startsAt);
+  const full = String(slot.capacity).toUpperCase() === 'FULL';
+  const button = el('button', slot.booked ? 'Cancel' : 'Book' + (slot.tokenCost != null ? ' (' + slot.tokenCost + (slot.tokenCost === 1 ? ' token)' : ' tokens)') : ''));
+  button.type = 'button';
+  if (slot.booked) {
+    button.disabled = starts - Date.now() < CANCEL_CUTOFF_MS;
+  } else {
+    button.disabled = full || slot.status === 'ONGOING'
+      || (slot.tokenCost != null && (tokenBalance == null || tokenBalance < slot.tokenCost));
+  }
+  button.addEventListener('click', () => changeBooking(slot, button));
+
+  const tr = el('div', null, 'slot');
+  tr.append(el('span', timeFormat.format(starts) + '–' + timeFormat.format(new Date(slot.endsAt)), 'time'));
+  const capacity = capacityBadge(slot.capacity);
+  if (capacity) tr.append(capacity);
+  if (slot.booked) tr.append(badge('Booked', 'ok'));
+  if (slot.status === 'ONGOING') tr.append(badge('Ongoing'));
+  tr.append(el('span', null, 'spacer'), button);
+  return tr;
+}
+
+// keepError leaves a booking failure's message in place when the section reloads after it
+async function loadHappyHours(keepError) {
+  const section = $('#happy-hours');
+  try {
+    const data = await getJson('/happy-hours');
+    $('.tiles', section).replaceChildren();
+    if (data.tokenBalance != null) renderTiles(section, [['Token balance', data.tokenBalance]]);
+    const days = [];
+    for (const slot of data.slots) {
+      const day = dayLabel(slot.startsAt);
+      if (days.length === 0 || days[days.length - 1].day !== day) days.push({ day, slots: [] });
+      days[days.length - 1].slots.push(slot);
+    }
+    $('.slots', section).replaceChildren(...days.flatMap(d =>
+      [el('div', d.day, 'day'), ...d.slots.map(slot => slotRow(slot, data.tokenBalance))]));
+    $('.empty', section).hidden = data.slots.length !== 0;
+    if (!keepError) setHappyHourError(null);
+  } catch (e) {
+    setHappyHourError('Could not load this section: ' + e.message);
+  }
+}
+
+async function refresh(includeHappyHours = true) {
+  await Promise.all([loadStatus(), loadSpins(), loadScratches(), loadSavingSessions(),
+    includeHappyHours ? loadHappyHours(false) : null]);
   $('#updated').textContent = 'Last updated ' + new Date().toLocaleTimeString('en-GB');
 }
 
-$('#refresh').addEventListener('click', refresh);
+$('#refresh').addEventListener('click', () => refresh());
 $('#spin-fuel').addEventListener('change', loadSpins);
 $('#spin-success').addEventListener('change', loadSpins);
 $('#scratch-success').addEventListener('change', loadScratches);
 $('#saving-session-success').addEventListener('change', loadSavingSessions);
 refresh();
-setInterval(refresh, 30000);
+setInterval(() => refresh(false), 30000);
+// Happy Hours query Octopus on every load, so they refresh every 5 minutes instead, and not while the tab is hidden
+setInterval(() => { if (!document.hidden) loadHappyHours(false); }, 300000);
 </script>
 </body>
 </html>

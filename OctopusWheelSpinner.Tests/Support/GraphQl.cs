@@ -37,24 +37,40 @@ public static class GraphQl
 
     public static string EventCode(int id) => $"EVENT_{id}_011226";
 
-    /// <summary>One entry of <c>savingSessions.events</c>. The default start is 17:00 on Tuesday 1 December 2026, which is GMT.</summary>
+    /// <summary>
+    /// One entry of <c>savingSessions.events</c>. The default start is 17:00 on Tuesday 1 December 2026, which is GMT;
+    /// <paramref name="startAt"/> and <paramref name="endAt"/> override it.
+    /// </summary>
     public static string SavingSessionEvent(
-        int id, string eventType = "TURN_DOWN", string status = "UPCOMING", bool devEvent = false, int reward = 136) =>
+        int id, string eventType = "TURN_DOWN", string status = "UPCOMING", bool devEvent = false, int reward = 136,
+        int? tokenCost = null, string? capacity = null,
+        string startAt = "2026-12-01T17:00:00+00:00", string endAt = "2026-12-01T18:00:00+00:00") =>
         $$$$$"""
-        {"id":{{{{{id}}}}},"code":"{{{{{EventCode(id)}}}}}","startAt":"2026-12-01T17:00:00+00:00","endAt":"2026-12-01T18:00:00+00:00","status":"{{{{{status}}}}}","eventType":"{{{{{eventType}}}}}","rewardPerKwhInOctoPoints":{{{{{reward}}}}},"devEvent":{{{{{(devEvent ? "true" : "false")}}}}}}
+        {"id":{{{{{id}}}}},"code":"{{{{{EventCode(id)}}}}}","startAt":"{{{{{startAt}}}}}","endAt":"{{{{{endAt}}}}}","status":"{{{{{status}}}}}","eventType":"{{{{{eventType}}}}}","rewardPerKwhInOctoPoints":{{{{{reward}}}}},"tokenCost":{{{{{(tokenCost?.ToString() ?? "null")}}}}},"capacityStatus":{{{{{(capacity is null ? "null" : $"\"{capacity}\"")}}}}},"devEvent":{{{{{(devEvent ? "true" : "false")}}}}}}
         """;
 
+    /// <summary>A Weekend Happy Hour slot on Sunday 29 November 2026 (GMT), starting at <paramref name="hour"/>.</summary>
+    public static string HappyHour(int id, int hour, string status = "UPCOMING", int? tokenCost = 2, string? capacity = "AVAILABLE", bool devEvent = false) =>
+        SavingSessionEvent(id, "WEEKEND_HAPPY_HOUR", status, devEvent, reward: 0, tokenCost, capacity,
+            $"2026-11-29T{hour:00}:00:00+00:00", $"2026-11-29T{hour + 1:00}:00:00+00:00");
+
     public static string SavingSessions(
-        string[] events, bool hasJoinedCampaign = true, bool canJoinCampaign = true, int[]? joinedEventIds = null, bool noAccount = false)
+        string[] events, bool hasJoinedCampaign = true, bool canJoinCampaign = true, int[]? joinedEventIds = null, bool noAccount = false, int tokenBalance = 0)
     {
         var account = noAccount
             ? "null"
-            : $$$$$"""{"hasJoinedCampaign":{{{{{(hasJoinedCampaign ? "true" : "false")}}}}},"canJoinCampaign":{{{{{(canJoinCampaign ? "true" : "false")}}}}},"eligibleMeterPoints":[{"mpan":"{{{{{Mpan}}}}}"}],"joinedEvents":[{{{{{string.Join(",", (joinedEventIds ?? []).Select(id => $$$$$"""{"eventId":{{{{{id}}}}}}"""))}}}}}]}""";
+            : $$$$$"""{"hasJoinedCampaign":{{{{{(hasJoinedCampaign ? "true" : "false")}}}}},"canJoinCampaign":{{{{{(canJoinCampaign ? "true" : "false")}}}}},"eligibleMeterPoints":[{"mpan":"{{{{{Mpan}}}}}"}],"tokenBalance":{{{{{tokenBalance}}}}},"joinedEvents":[{{{{{string.Join(",", (joinedEventIds ?? []).Select(id => $$$$$"""{"eventId":{{{{{id}}}}}}"""))}}}}}]}""";
         return $$$$$"""{"data":{"savingSessions":{"account":{{{{{account}}}}},"events":[{{{{{string.Join(",", events)}}}}}]}}}""";
     }
 
     public static string JoinEvent(int id) =>
         $$$$$"""{"data":{"joinSavingSessionsEvent":{"joinedEvent":{"eventId":{{{{{id}}}}}}}}}""";
+
+    public static string BookHappyHour() =>
+        """{"data":{"bookSavingSessionsWeekendHappyHourEvent":{"bookedEvent":{"__typename":"SavingSessionsAccountJoinedEventsType"}}}}""";
+
+    public static string CancelHappyHour() =>
+        $$$$$"""{"data":{"cancelSavingSessionsWeekendHappyHourBooking":{"accountNumber":"{{{{{AppHarness.AccountNumber}}}}}"}}}""";
 
     public static string JoinCampaign() =>
         """{"data":{"joinSavingSessionsCampaign":{"account":{"number":"A-TEST1234"}}}}""";

@@ -3,7 +3,7 @@
 A small .NET service that logs into your [Octopus Energy](https://octopus.energy) account on a schedule and spins the
 Octoplus **Wheel of Fortune** for every spin you are allowed, for both electricity and gas. Once a week it also
 scratches your Octoplus **scratch card**, and it signs you up to Octopus **Saving Sessions** and joins each new event. Every attempt and its outcome is stored in a local SQLite database and can be
-read back as JSON.
+read back as JSON. The status page can also list, book and cancel Octopus **Weekend Happy Hour** slots by hand.
 
 > **Unofficial.** This project is not affiliated with or endorsed by Octopus Energy. It uses Octopus's GraphQL API, and
 > the wheel of fortune and scratch card calls are not part of the documented public API, so they may change or stop working without
@@ -47,6 +47,21 @@ rather than every run. Weekend happy hours are never joined, because booking one
 
 Joining only registers you for the event. You still have to reduce your usage during the event to earn the points.
 
+### Weekend Happy Hours
+
+Weekend Happy Hours are hourly slots (for example Sunday 09:00-10:00) that cost Octopus tokens. They are **never booked
+automatically**. The **Happy Hours** section of the status page lists the upcoming slots grouped by day, with your token
+balance, each slot's capacity (available, low or full) and whether you have booked it, and has a button to book
+(showing the token cost) or cancel each one. Book is disabled when the slot is full, ongoing, or costs more than your
+balance, and Cancel is disabled in the five minutes before the slot starts (Octopus enforces that too). Each booking or
+cancellation is logged with the `Remote-User` header if the sign-in gateway sets one, and sends an ntfy notification.
+
+> **These endpoints spend tokens, and the app has no login of its own.** Anyone who can reach the app can book Happy
+> Hours. Put it behind a sign-in gateway (for example Authelia) for every route in, **including the local network**.
+
+The app assumes a booked slot appears in your account's `joinedEvents`, like a joined turn down event; this has not been
+verified against a real account.
+
 ## Requirements
 
 - An Octopus Energy account with the Wheel of Fortune and Octoplus scratch cards available
@@ -84,6 +99,7 @@ available. A scratch card run sends one notification: the prize won (with a remi
 there is no card to scratch. A Saving Sessions run sends a notification when it signs you up to the campaign, and one
 summary listing each event it tried to join (for example `Turn down Tue 1 Dec 17:00-18:00: 136 points/kWh`, in UK time),
 titled "Octopus Saving Sessions joined", or "Octopus Saving Sessions problem" at high priority if any join failed.
+Booking or cancelling a Happy Hour sends "Octopus Happy Hour booked" or "Octopus Happy Hour cancelled" (for example `Sun 29 Nov 09:00-10:00, 2 tokens`), or a high priority "booking failed" or "cancellation failed" notice.
 Nothing is sent when there is nothing to join, or when the account is not eligible. A failure to deliver a notification is logged and never fails the run. Setting only one of the two required
 variables stops the app at startup.
 
@@ -240,8 +256,8 @@ the status page.
 
 A lightweight status page (the embedded `status.html`: plain HTML, CSS and JavaScript, with no external requests). It
 shows the service version, whether the Octopus API is reachable, each job's schedule with its last and next run, and the
-recorded spins, scratch cards and Saving Sessions with summary figures and filters. It reads `/health`, `/schedule`, `/spins`,
-`/scratches` and `/saving-sessions` from the browser and refreshes every 30 seconds. A link in the header opens the API reference.
+recorded spins, scratch cards and Saving Sessions with summary figures and filters, and the Happy Hours section for booking
+and cancelling. It reads `/health`, `/schedule`, `/spins`, `/scratches`, `/saving-sessions` and `/happy-hours` from the browser and refreshes every 30 seconds, except Happy Hours, which query Octopus on every load and so refresh every 5 minutes (and not while the tab is hidden). A link in the header opens the API reference.
 
 ### `GET /health`
 
@@ -390,13 +406,59 @@ curl "localhost:8080/saving-sessions?limit=10"
 
 `eventType` is Octopus's own value (`TURN_DOWN` or `TURN_UP`), and `rewardPerKwh` is the reward in Octopoints per kWh.
 
+### `GET /happy-hours`
+
+Lists the upcoming and ongoing Weekend Happy Hour slots, soonest first, with your token balance. It queries Octopus on
+every request, and returns `502` problem details if Octopus fails.
+
+```json
+{
+  "tokenBalance": 6,
+  "slots": [
+    {
+      "code": "EVENT_201_291126",
+      "startsAt": "2026-11-29T09:00:00+00:00",
+      "endsAt": "2026-11-29T10:00:00+00:00",
+      "status": "UPCOMING",
+      "tokenCost": 2,
+      "capacity": "AVAILABLE",
+      "booked": false
+    }
+  ]
+}
+```
+
+`status` is `UPCOMING` or `ONGOING`, and `capacity` is Octopus's `AVAILABLE`, `LOW` or `FULL` (null if not reported).
+`tokenBalance` is null, and `booked` false, if Octopus returns no Saving Sessions data for the account.
+
+### `POST /happy-hours/{code}/booking` and `DELETE /happy-hours/{code}/booking`
+
+Books or cancels a slot, **spending or refunding tokens**. `code` must be the `code` of a slot from `GET /happy-hours`;
+anything else returns `404` and nothing is sent to Octopus. Success returns `200`:
+
+```sh
+curl -X POST -H "X-Requested-With: OctopusWheelSpinner" localhost:8080/happy-hours/EVENT_201_291126/booking
+```
+
+```json
+{ "code": "EVENT_201_291126", "booked": true }
+```
+
+(`booked` is `false` for a cancellation.) If Octopus refuses (not enough tokens, slot full, too late to cancel), the
+response is `409` problem details whose `detail` is Octopus's message.
+
+Both require the request header `X-Requested-With: OctopusWheelSpinner`, and if the request has an `Origin` header its
+host must match the request's `Host`; otherwise they return `403`. A browser can't send that custom header from another
+site without a CORS preflight, and the app answers none, so other sites can't use a signed-in browser to book. This is
+not authentication: see the note above.
+
 ### `GET /scalar`
 
 An interactive [Scalar](https://scalar.com) API reference for the endpoints above, where you can send requests from
 your browser: open <http://localhost:8080/scalar/> (or follow the link on the status page at `/`). It is built from the OpenAPI document served at `GET /openapi.json`,
 which is generated from the endpoint definitions in `Api.cs`.
 
-> **Security:** the endpoints have no authentication. Do not expose the port to the internet. To limit it to your own
+> **Security:** the endpoints have no authentication, and the Happy Hour booking endpoints spend tokens. Do not expose the port to the internet. To limit it to your own
 > machine, publish it as `127.0.0.1:8080:8080`.
 
 ## Data
@@ -453,10 +515,12 @@ Saving Sessions join attempts are stored in the `saving_session_attempts` table:
 | `SpinJob.cs` | The Quartz job that checks and spins for each fuel |
 | `ScratchJob.cs` | The Quartz job that scratches the weekly scratch card |
 | `SavingSessionJob.cs` | The Quartz job that signs up to Saving Sessions and joins upcoming events |
+| `HappyHours.cs` | The `/happy-hours` listing, booking and cancellation endpoints and their CSRF check |
+| `UkTime.cs` | UK-time formatting of event times for notifications and logs |
 | `Notifier.cs` | Optional ntfy notifications |
-| `OctopusClient.cs` | GraphQL client: authentication, spins allowed, spin, scratch card query and scratch, Saving Sessions query and joins, connectivity check |
+| `OctopusClient.cs` | GraphQL client: authentication, spins allowed, spin, scratch card query and scratch, Saving Sessions query, joins and Happy Hour booking, connectivity check |
 | `SpinStore.cs` | SQLite storage and queries |
-| `Api.cs` | The `/`, `/health`, `/schedule`, `/spins`, `/scratches`, `/saving-sessions`, `/scalar` and `/openapi.json` endpoints (ASP.NET Core minimal APIs) |
+| `Api.cs` | The `/`, `/health`, `/schedule`, `/spins`, `/scratches`, `/saving-sessions`, `/happy-hours`, `/scalar` and `/openapi.json` endpoints (ASP.NET Core minimal APIs) |
 | `status.html` | The status page served at `/`, embedded in the assembly |
 | `OctopusHealth.cs` | The cached background check of the Octopus API reported by `/health` |
 | `OctopusWheelSpinner.Tests/` | Integration tests (xUnit v3, Testcontainers, WireMock.Net), a sibling project at the repository root |

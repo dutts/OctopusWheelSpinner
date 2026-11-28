@@ -11,6 +11,8 @@ public static class OctopusStubs
     private const string SavingSessionsQuery = "query { savingSessions";
     private const string JoinCampaignMutation = "joinSavingSessionsCampaign";
     private const string JoinEventMutation = "joinSavingSessionsEvent";
+    private const string BookHappyHourMutation = "bookSavingSessionsWeekendHappyHourEvent";
+    private const string CancelHappyHourMutation = "cancelSavingSessionsWeekendHappyHourBooking";
 
     public static Task StubNoSessionAsync(this MockOctopus octopus) =>
         octopus.StubAsync(new Stub(MockOctopus.BackendPath, SessionQuery, GraphQl.NoSession()));
@@ -39,6 +41,12 @@ public static class OctopusStubs
 
     public static Task StubJoinEventAsync(this MockOctopus octopus, string mutationResponse) =>
         octopus.StubAsync(new Stub(MockOctopus.BackendPath, JoinEventMutation, mutationResponse));
+
+    public static Task StubBookHappyHourAsync(this MockOctopus octopus, string mutationResponse) =>
+        octopus.StubAsync(new Stub(MockOctopus.BackendPath, BookHappyHourMutation, mutationResponse));
+
+    public static Task StubCancelHappyHourAsync(this MockOctopus octopus, string mutationResponse) =>
+        octopus.StubAsync(new Stub(MockOctopus.BackendPath, CancelHappyHourMutation, mutationResponse));
 
     /// <summary>
     /// An upcoming event that the join mutation joins. Joining moves a scenario on, after which the query lists the
