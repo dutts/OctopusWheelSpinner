@@ -88,8 +88,8 @@ public static class HappyHours
         var slots = Slots(state)
             .Select(e => new HappyHourSlot(
                 e.Code, e.StartsAt, e.EndsAt, e.Status, e.TokenCost, e.CapacityStatus,
-                // ASSUMPTION (unverified without an authenticated account): a booked Happy Hour appears in
-                // account.joinedEvents with its eventId, the same as a joined turn down or turn up event
+                // A booked Happy Hour appears in account.joinedEvents with its eventId, the same as a joined turn down
+                // or turn up event (confirmed against a real account)
                 booked.Contains(e.Id)))
             .ToList();
         return new HappyHoursResponse(state.Account?.TokenBalance, slots);

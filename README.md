@@ -59,8 +59,8 @@ cancellation is logged with the `Remote-User` header if the sign-in gateway sets
 > **These endpoints spend tokens, and the app has no login of its own.** Anyone who can reach the app can book Happy
 > Hours. Put it behind a sign-in gateway (for example Authelia) for every route in, **including the local network**.
 
-The app assumes a booked slot appears in your account's `joinedEvents`, like a joined turn down event; this has not been
-verified against a real account.
+A slot shows as booked when it appears in your account's `joinedEvents`, the same as a joined turn down event; this has
+been confirmed against a real account.
 
 ## Requirements
 
