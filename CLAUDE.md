@@ -88,14 +88,19 @@ every second, or to a never-firing date, so nothing waits on real time. App logs
   builds and pushes the multi-arch (amd64/arm64) image to GHCR on `main` and `v*` tags if they pass; version numbers
   come from GitVersion (`GitVersion.yml`, TrunkBased workflow: each commit on `main` bumps the patch from the latest
   `v*` tag; push a tag to change major/minor) and are passed into the
-  Dockerfile as `VERSION`/`INFORMATIONAL_VERSION` build args.
+  Dockerfile as `VERSION`/`INFORMATIONAL_VERSION` build args. A separate `deploy` job (pushes to `main` only) then
+  asks the home-swarm Woodpecker to roll the service forward. It holds `WOODPECKER_TOKEN`, a Woodpecker user token
+  that can trigger any pipeline, so it runs nothing but `curl`: no third-party actions and no `GITHUB_TOKEN`
+  permissions. Keep it that way. Every action is pinned to a commit SHA with its tag in a trailing comment; update
+  both together.
 - The container runs as non-root (`$APP_UID`); `DB_PATH` is set to `/data/spins.db` with `/data` mounted as a volume.
   The image also sets `DOTNET_GCgen0size=0x400000` and `DOTNET_TieredPGO=0`, and the project enables
   `InvariantGlobalization`, to keep memory low (~50 MiB).
 
 ## Deployment
 
-The live instance is at `https://octopuswheelspinner.dutton.family` (`octopus.dutton.family` also still works). Every
-path, including `/health`, redirects unauthenticated requests (302) to a sign-in gateway, so curl can't reach the app without a
-session. On the LAN the host resolves to `192.168.1.100`, whose certificate curl doesn't trust; publicly it goes through
-Cloudflare.
+The live instance is at `https://octopuswheelspinner.dutton.family` (`octopus.dutton.family` also still works). From the
+internet, through Cloudflare, every path, including `/health`, redirects unauthenticated requests (302) to a sign-in
+gateway, so curl can't reach the app without a session. On the home LAN the name resolves to the swarm directly and the
+gateway is bypassed, so every endpoint answers without signing in there. The app has no authentication of its own,
+which is why its endpoints must stay read-only and never return the API key or account details.
