@@ -19,11 +19,14 @@ public static class TriggerNames
 {
     public const string Spin = "spin-trigger";
     public const string Scratch = "scratch-trigger";
+    public const string SavingSession = "saving-session-trigger";
 }
 
 public sealed record SpinsResponse(SpinSummary Summary, List<SpinAttempt> Attempts);
 
 public sealed record ScratchesResponse(ScratchSummary Summary, List<ScratchAttempt> Attempts);
+
+public sealed record SavingSessionsResponse(SavingSessionSummary Summary, List<SavingSessionAttempt> Attempts);
 
 /// <summary>
 /// The HTTP endpoints. The OpenAPI document (/openapi.json) is generated from these definitions, so parameter
@@ -57,7 +60,7 @@ public static class Api
             o.AddDocumentTransformer((document, _, _) =>
             {
                 document.Info.Title = "Octopus Wheel Spinner";
-                document.Info.Description = "Health, recorded wheel of fortune spin attempts and recorded scratch card attempts. The endpoints have no authentication.";
+                document.Info.Description = "Health, recorded wheel of fortune spin attempts, recorded scratch card attempts and recorded Saving Sessions join attempts. The endpoints have no authentication.";
                 return Task.CompletedTask;
             });
             // fuel binds through FuelFilter, which the generator can only describe as a string
@@ -110,7 +113,7 @@ public static class Api
             {
                 var scheduler = await schedulerFactory.GetScheduler(ct);
                 var jobs = new List<JobSchedule>();
-                foreach (var (job, name) in new[] { ("spin", TriggerNames.Spin), ("scratch", TriggerNames.Scratch) })
+                foreach (var (job, name) in new[] { ("spin", TriggerNames.Spin), ("scratch", TriggerNames.Scratch), ("saving-session", TriggerNames.SavingSession) })
                 {
                     if (await scheduler.GetTrigger(new TriggerKey(name), ct) is ICronTrigger trigger)
                         jobs.Add(new JobSchedule(job, trigger.CronExpressionString ?? "", trigger.PreviousFireTimeUtc, trigger.NextFireTimeUtc));
@@ -120,7 +123,7 @@ public static class Api
             .WithTags("Schedule")
             .WithSummary("Job schedules")
             .WithDescription(
-                "Returns the cron expression, previous run and next run of the `spin` and `scratch` jobs. `previousRun` only " +
+                "Returns the cron expression, previous run and next run of the `spin`, `scratch` and `saving-session` jobs. `previousRun` only " +
                 "covers runs since this process started, because Quartz keeps its state in memory, so it is null after a " +
                 "restart until the job next fires.");
 
@@ -153,6 +156,21 @@ public static class Api
             .WithDescription(
                 "Returns the recorded scratch card attempts, newest first, with a summary. `won` counts successful attempts " +
                 "that had a prize. The summary applies the `success` filter but ignores `limit`.")
+            .ProducesValidationProblem();
+
+        app.MapGet("/saving-sessions", (
+                [Description("Maximum attempts returned"), Range(1, 1000), DefaultValue(100)] int? limit,
+                [Description("Only successful (`true`) or failed (`false`) attempts")] bool? success,
+                SpinStore store) =>
+            {
+                var (summary, attempts) = store.QuerySavingSessions(limit ?? 100, success);
+                return new SavingSessionsResponse(summary, attempts);
+            })
+            .WithTags("Saving Sessions")
+            .WithSummary("Recorded Saving Sessions join attempts")
+            .WithDescription(
+                "Returns the recorded attempts to join Saving Sessions events, newest first, with a summary. There is one " +
+                "attempt per event. The summary applies the `success` filter but ignores `limit`.")
             .ProducesValidationProblem();
 
         return app;

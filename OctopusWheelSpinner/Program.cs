@@ -58,8 +58,14 @@ try
         throw new InvalidOperationException(
             $"SCRATCH_CRON '{scratchCron}' is not a valid Quartz cron expression (format: sec min hour day-of-month month day-of-week; use ? for one of the two day fields)");
 
-    Log.Information("Starting OctopusWheelSpinner for account {AccountNumber} with spin schedule {Cron}, scratch schedule {ScratchCron}, database {DbPath}",
-        options.AccountNumber, cron, scratchCron, dbPath);
+    // Default: every 30 minutes, because events are often announced at short notice
+    var savingSessionCron = Environment.GetEnvironmentVariable("SAVING_SESSION_CRON") is { Length: > 0 } ss ? ss : "0 0/30 * * * ?";
+    if (!CronExpression.TryParse(savingSessionCron, out _))
+        throw new InvalidOperationException(
+            $"SAVING_SESSION_CRON '{savingSessionCron}' is not a valid Quartz cron expression (format: sec min hour day-of-month month day-of-week; use ? for one of the two day fields)");
+
+    Log.Information("Starting OctopusWheelSpinner for account {AccountNumber} with spin schedule {Cron}, scratch schedule {ScratchCron}, saving session schedule {SavingSessionCron}, database {DbPath}",
+        options.AccountNumber, cron, scratchCron, savingSessionCron, dbPath);
     Log.Information("ntfy notifications {NtfyState}", ntfy.Enabled ? $"enabled ({ntfy.Url}, topic {ntfy.Topic})" : "disabled");
 
     var builder = WebApplication.CreateBuilder(args);
@@ -88,6 +94,14 @@ try
             .WithIdentity(TriggerNames.Scratch)
             // Same as above: catch up once on startup if the Monday run was missed
             .WithCronSchedule(scratchCron, x => x.WithMisfireInstruction(CronTriggerMisfireInstruction.FireAndProceed)));
+
+        var savingSessionJobKey = new JobKey("saving-session");
+        q.AddJob<SavingSessionJob>(j => j.WithIdentity(savingSessionJobKey));
+        q.AddTrigger(t => t
+            .ForJob(savingSessionJobKey)
+            .WithIdentity(TriggerNames.SavingSession)
+            // Same as above: check once on startup if a scheduled run was missed
+            .WithCronSchedule(savingSessionCron, x => x.WithMisfireInstruction(CronTriggerMisfireInstruction.FireAndProceed)));
     });
     builder.Services.AddQuartzHostedService(q => q.WaitForJobsToComplete = true);
     builder.Services.AddSingleton<OctopusHealth>();

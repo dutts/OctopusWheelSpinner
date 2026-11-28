@@ -42,7 +42,7 @@ section { background: var(--surface); border: 1px solid var(--border); border-ra
 .scroll { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-size: .9rem; }
 th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
-#spins td:last-child, #scratches td:last-child { white-space: normal; min-width: 180px; }
+#spins td:last-child, #scratches td:last-child, #saving-sessions td:last-child { white-space: normal; min-width: 180px; }
 th { color: var(--muted); font-weight: 600; font-size: .8rem; }
 .badge { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: .8rem; font-weight: 600; background: var(--neutral-bg); color: var(--muted); }
 .badge.ok { background: var(--ok-bg); color: var(--ok); }
@@ -104,6 +104,22 @@ code { font: .85rem ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
       <tbody></tbody>
     </table></div>
     <p class="empty" hidden>No scratch cards recorded yet</p>
+    <p class="error" hidden></p>
+  </section>
+
+  <section id="saving-sessions">
+    <div class="head">
+      <h2>Saving Sessions</h2>
+      <div class="filters">
+        <label>Result <select id="saving-session-success"><option value="">All</option><option value="true">Succeeded</option><option value="false">Failed</option></select></label>
+      </div>
+    </div>
+    <div class="tiles"></div>
+    <div class="scroll"><table hidden>
+      <thead><tr><th>Time</th><th>Event</th><th>Type</th><th>Starts</th><th>Result</th><th>Error</th></tr></thead>
+      <tbody></tbody>
+    </table></div>
+    <p class="empty" hidden>No Saving Sessions recorded yet</p>
     <p class="error" hidden></p>
   </section>
 </main>
@@ -171,6 +187,15 @@ function connectivityBadge(value) {
   }
 }
 
+function jobLabel(job) {
+  switch (String(job).toLowerCase()) {
+    case 'spin': return 'Spin';
+    case 'scratch': return 'Scratch card';
+    case 'saving-session': return 'Saving Sessions';
+    default: return humanise(job);
+  }
+}
+
 async function loadStatus() {
   const line = $('#status-line');
   const table = $('#schedule');
@@ -193,7 +218,7 @@ async function loadStatus() {
     body.replaceChildren(...schedule.jobs.map(job => {
       const row = el('tr');
       row.append(
-        el('td', job.job.toLowerCase() === 'spin' ? 'Spin' : job.job.toLowerCase() === 'scratch' ? 'Scratch card' : humanise(job.job)),
+        el('td', jobLabel(job.job)),
         el('td'), el('td', timeCell(job.previousRun)), el('td', timeCell(job.nextRun)));
       row.children[1].append(el('code', job.cron));
       return row;
@@ -271,8 +296,24 @@ async function loadScratches() {
   }
 }
 
+async function loadSavingSessions() {
+  const section = $('#saving-sessions');
+  const params = new URLSearchParams({ limit: '100' });
+  if ($('#saving-session-success').value) params.set('success', $('#saving-session-success').value);
+  try {
+    const data = await getJson('/saving-sessions?' + params);
+    const s = data.summary;
+    renderTiles(section, [['Attempts', s.attempts], ['Successful', s.successful], ['Failed', s.failed]]);
+    renderRows(section, data.attempts.map(a => row([
+      formatTime(a.attemptedAt), a.eventCode, humanise(a.eventType), formatTime(a.startsAt), resultBadge(a.success), errorCell(a.error)])));
+    showError(section, null);
+  } catch (e) {
+    showError(section, e);
+  }
+}
+
 async function refresh() {
-  await Promise.all([loadStatus(), loadSpins(), loadScratches()]);
+  await Promise.all([loadStatus(), loadSpins(), loadScratches(), loadSavingSessions()]);
   $('#updated').textContent = 'Last updated ' + new Date().toLocaleTimeString('en-GB');
 }
 
@@ -280,6 +321,7 @@ $('#refresh').addEventListener('click', refresh);
 $('#spin-fuel').addEventListener('change', loadSpins);
 $('#spin-success').addEventListener('change', loadSpins);
 $('#scratch-success').addEventListener('change', loadScratches);
+$('#saving-session-success').addEventListener('change', loadSavingSessions);
 refresh();
 setInterval(refresh, 30000);
 </script>

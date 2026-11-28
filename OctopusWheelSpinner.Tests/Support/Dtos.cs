@@ -7,6 +7,12 @@ public sealed record ScratchSummaryDto(int Attempts, int Successful, int Failed,
 
 public sealed record ScratchAttemptDto(long Id, Guid SessionReference, bool Success, string? Status, string? Prize, string? Error);
 
+public sealed record SavingSessionsDto(SavingSessionSummaryDto Summary, List<SavingSessionAttemptDto> Attempts);
+
+public sealed record SavingSessionSummaryDto(int Attempts, int Successful, int Failed);
+
+public sealed record SavingSessionAttemptDto(long Id, string EventCode, string EventType, int? RewardPerKwh, bool Success, string? Error);
+
 public sealed record SpinsDto(SpinSummaryDto Summary, List<SpinAttemptDto> Attempts);
 
 public sealed record SpinSummaryDto(int Attempts, int Successful, int Failed, long TotalPointsWon);

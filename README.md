@@ -2,7 +2,7 @@
 
 A small .NET service that logs into your [Octopus Energy](https://octopus.energy) account on a schedule and spins the
 Octoplus **Wheel of Fortune** for every spin you are allowed, for both electricity and gas. Once a week it also
-scratches your Octoplus **scratch card**. Every attempt and its outcome is stored in a local SQLite database and can be
+scratches your Octoplus **scratch card**, and it signs you up to Octopus **Saving Sessions** and joins each new event. Every attempt and its outcome is stored in a local SQLite database and can be
 read back as JSON.
 
 > **Unofficial.** This project is not affiliated with or endorsed by Octopus Energy. It uses Octopus's GraphQL API, and
@@ -30,6 +30,23 @@ scratch card session:
 It only scratches: a prize is **not** claimed automatically. If you win an offer, the notification tells you to claim it
 in the Octoplus tab of the Octopus app.
 
+### Saving Sessions
+
+Saving Sessions run on their own schedule (`SAVING_SESSION_CRON`), by default every 30 minutes, because events are
+often announced at short notice. Each run makes one query for your account's Saving Sessions state, then:
+
+1. If you have not joined the Saving Sessions campaign and your account is eligible, it signs you up using your first
+   eligible meter point, and carries on in the same run. A failed sign-up is retried on the next run, but the same
+   error is only notified once.
+2. It picks the upcoming events of type turn down or turn up that you have not joined, skipping Octopus's development
+   events and any event it has already tried, and joins each one, recording the attempt (time, event, type, start and
+   end, reward, success, error) in SQLite.
+
+There is one attempt per event: a failed join is recorded and **not** retried, so a persistent error notifies once
+rather than every run. Weekend happy hours are never joined, because booking one spends tokens.
+
+Joining only registers you for the event. You still have to reduce your usage during the event to earn the points.
+
 ## Requirements
 
 - An Octopus Energy account with the Wheel of Fortune and Octoplus scratch cards available
@@ -47,6 +64,7 @@ All configuration is through environment variables.
 | `OCTOPUS_ACCOUNT_NUMBER` | yes | | Your account number, e.g. `A-1234ABCD` |
 | `SPIN_CRON` | no | `0 0 9 1 * ?` | When to spin, as a Quartz cron expression (see below) |
 | `SCRATCH_CRON` | no | `0 0 9 ? * MON` | When to scratch the weekly scratch card, as a Quartz cron expression (see below) |
+| `SAVING_SESSION_CRON` | no | `0 0/30 * * * ?` | When to check for Saving Sessions events to join, as a Quartz cron expression (see below) |
 | `OCTOPUS_API_URL` | no | `https://api.octopus.energy/v1/graphql/` | Override the Octopus token endpoint, for testing against a mock |
 | `OCTOPUS_BACKEND_URL` | no | `https://api.backend.octopus.energy/v1/graphql/` | Override the Octopus backend endpoint, for testing against a mock |
 | `DB_PATH` | no | `data/spins.db` | Where the SQLite database is written |
@@ -63,12 +81,15 @@ If `NTFY_URL` and `NTFY_TOPIC` are set, a notification is sent after a run that 
 per fuel), at high priority if any spin failed, and also if the run errors. Nothing is sent when no spins were
 available. A scratch card run sends one notification: the prize won (with a reminder to claim offers in the Octopus app),
 "No prize this week" at low priority, or a high priority problem notice if the scratch failed. Nothing is sent when
-there is no card to scratch. A failure to deliver a notification is logged and never fails the run. Setting only one of the two required
+there is no card to scratch. A Saving Sessions run sends a notification when it signs you up to the campaign, and one
+summary listing each event it tried to join (for example `Turn down Tue 1 Dec 17:00-18:00: 136 points/kWh`, in UK time),
+titled "Octopus Saving Sessions joined", or "Octopus Saving Sessions problem" at high priority if any join failed.
+Nothing is sent when there is nothing to join, or when the account is not eligible. A failure to deliver a notification is logged and never fails the run. Setting only one of the two required
 variables stops the app at startup.
 
 ### Schedule format
 
-`SPIN_CRON` and `SCRATCH_CRON` use the Quartz format, which has a leading **seconds** field and is not the usual five-field cron:
+`SPIN_CRON`, `SCRATCH_CRON` and `SAVING_SESSION_CRON` use the Quartz format, which has a leading **seconds** field and is not the usual five-field cron:
 
 ```
 sec min hour day-of-month month day-of-week [year]
@@ -81,6 +102,7 @@ You must put `?` in either day-of-month or day-of-week.
 | `0 0 9 1 * ?` | 09:00 on the 1st of every month (default) |
 | `0 0 9 1-3 * ?` | 09:00 on the 1st, 2nd and 3rd of every month |
 | `0 0 9 ? * MON` | 09:00 every Monday (default for `SCRATCH_CRON`) |
+| `0 0/30 * * * ?` | Every 30 minutes (default for `SAVING_SESSION_CRON`) |
 | `0 0 */6 * * ?` | Every 6 hours |
 | `0 * * * * ?` | Every minute (for testing only) |
 
@@ -218,8 +240,8 @@ the status page.
 
 A lightweight status page (the embedded `status.html`: plain HTML, CSS and JavaScript, with no external requests). It
 shows the service version, whether the Octopus API is reachable, each job's schedule with its last and next run, and the
-recorded spins and scratch cards with summary figures and filters. It reads `/health`, `/schedule`, `/spins` and
-`/scratches` from the browser and refreshes every 30 seconds. A link in the header opens the API reference.
+recorded spins, scratch cards and Saving Sessions with summary figures and filters. It reads `/health`, `/schedule`, `/spins`,
+`/scratches` and `/saving-sessions` from the browser and refreshes every 30 seconds. A link in the header opens the API reference.
 
 ### `GET /health`
 
@@ -248,13 +270,14 @@ Octopus.
 
 ### `GET /schedule`
 
-The cron expression, previous run and next run of each job (`spin` and `scratch`):
+The cron expression, previous run and next run of each job (`spin`, `scratch` and `saving-session`):
 
 ```json
 {
   "jobs": [
     { "job": "spin", "cron": "0 0 9 1 * ?", "previousRun": null, "nextRun": "2026-12-01T09:00:00+00:00" },
-    { "job": "scratch", "cron": "0 0 9 ? * MON", "previousRun": null, "nextRun": "2026-11-16T09:00:00+00:00" }
+    { "job": "scratch", "cron": "0 0 9 ? * MON", "previousRun": null, "nextRun": "2026-11-16T09:00:00+00:00" },
+    { "job": "saving-session", "cron": "0 0/30 * * * ?", "previousRun": null, "nextRun": "2026-11-16T09:30:00+00:00" }
   ]
 }
 ```
@@ -331,6 +354,42 @@ curl "localhost:8080/scratches?limit=10"
 `status` is Octopus's own value, for example `DID_NOT_WIN`, `PRIZE_NOT_YET_CLAIMED`, `PRIZE_CLAIMED`, `PRIZE_REJECTED` or
 `PRIZE_NOT_CLAIMED_IN_TIME`. `prize` is null when nothing was won.
 
+### `GET /saving-sessions`
+
+Returns the recorded attempts to join Saving Sessions events, newest first, with a summary.
+
+| Query parameter | Description |
+| --- | --- |
+| `limit` | Maximum attempts returned, 1 to 1000 (default 100). The summary ignores this. |
+| `success` | `true` or `false` |
+
+An invalid parameter returns `400` with a problem details body, as for `/spins`.
+
+```sh
+curl "localhost:8080/saving-sessions?limit=10"
+```
+
+```json
+{
+  "summary": { "attempts": 1, "successful": 1, "failed": 0 },
+  "attempts": [
+    {
+      "id": 1,
+      "attemptedAt": "2026-12-01T12:30:01.123456+00:00",
+      "eventCode": "EVENT_157_271126",
+      "eventType": "TURN_DOWN",
+      "startsAt": "2026-12-01T17:00:00+00:00",
+      "endsAt": "2026-12-01T18:00:00+00:00",
+      "rewardPerKwh": 136,
+      "success": true,
+      "error": null
+    }
+  ]
+}
+```
+
+`eventType` is Octopus's own value (`TURN_DOWN` or `TURN_UP`), and `rewardPerKwh` is the reward in Octopoints per kWh.
+
 ### `GET /scalar`
 
 An interactive [Scalar](https://scalar.com) API reference for the endpoints above, where you can send requests from
@@ -371,6 +430,21 @@ Scratch card attempts are stored in the `scratch_attempts` table:
 | `prize` | Prize name or stamps won (null if nothing won, or on failure) |
 | `error` | Error message (null on success) |
 
+Saving Sessions join attempts are stored in the `saving_session_attempts` table:
+
+| Column | Description |
+| --- | --- |
+| `id` | Auto-incrementing id |
+| `attempted_at` | UTC timestamp of the attempt |
+| `account_number` | Octopus account number |
+| `event_code` | Octopus's code for the event, e.g. `EVENT_157_271126` |
+| `event_type` | `TURN_DOWN` or `TURN_UP` |
+| `starts_at` | When the event starts |
+| `ends_at` | When the event ends |
+| `reward_per_kwh` | Octopoints per kWh offered for the event (null if Octopus gave none) |
+| `success` | `1` if the join succeeded, otherwise `0` |
+| `error` | Error message (null on success) |
+
 ## Project layout
 
 | File | Purpose |
@@ -378,10 +452,11 @@ Scratch card attempts are stored in the `scratch_attempts` table:
 | `Program.cs` | Configuration, logging (Serilog) and service wiring |
 | `SpinJob.cs` | The Quartz job that checks and spins for each fuel |
 | `ScratchJob.cs` | The Quartz job that scratches the weekly scratch card |
+| `SavingSessionJob.cs` | The Quartz job that signs up to Saving Sessions and joins upcoming events |
 | `Notifier.cs` | Optional ntfy notifications |
-| `OctopusClient.cs` | GraphQL client: authentication, spins allowed, spin, scratch card query and scratch, connectivity check |
+| `OctopusClient.cs` | GraphQL client: authentication, spins allowed, spin, scratch card query and scratch, Saving Sessions query and joins, connectivity check |
 | `SpinStore.cs` | SQLite storage and queries |
-| `Api.cs` | The `/`, `/health`, `/schedule`, `/spins`, `/scratches`, `/scalar` and `/openapi.json` endpoints (ASP.NET Core minimal APIs) |
+| `Api.cs` | The `/`, `/health`, `/schedule`, `/spins`, `/scratches`, `/saving-sessions`, `/scalar` and `/openapi.json` endpoints (ASP.NET Core minimal APIs) |
 | `status.html` | The status page served at `/`, embedded in the assembly |
 | `OctopusHealth.cs` | The cached background check of the Octopus API reported by `/health` |
 | `OctopusWheelSpinner.Tests/` | Integration tests (xUnit v3, Testcontainers, WireMock.Net), a sibling project at the repository root |

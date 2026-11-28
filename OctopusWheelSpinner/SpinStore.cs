@@ -10,6 +10,11 @@ public sealed record ScratchAttempt(long Id, DateTimeOffset AttemptedAt, Guid Se
 
 public sealed record ScratchSummary(int Attempts, int Successful, int Failed, int Won);
 
+public sealed record SavingSessionAttempt(
+    long Id, DateTimeOffset AttemptedAt, string EventCode, string EventType, DateTimeOffset StartsAt, DateTimeOffset EndsAt, int? RewardPerKwh, bool Success, string? Error);
+
+public sealed record SavingSessionSummary(int Attempts, int Successful, int Failed);
+
 public sealed class SpinStore
 {
     private readonly string _connectionString;
@@ -42,6 +47,18 @@ public sealed class SpinStore
                 prize             TEXT NULL,
                 error             TEXT NULL
             );
+            CREATE TABLE IF NOT EXISTS saving_session_attempts (
+                id             INTEGER PRIMARY KEY AUTOINCREMENT,
+                attempted_at   TEXT NOT NULL,
+                account_number TEXT NOT NULL,
+                event_code     TEXT NOT NULL,
+                event_type     TEXT NOT NULL,
+                starts_at      TEXT NOT NULL,
+                ends_at        TEXT NOT NULL,
+                reward_per_kwh INTEGER NULL,
+                success        INTEGER NOT NULL,
+                error          TEXT NULL
+            );
             """;
         cmd.ExecuteNonQuery();
     }
@@ -62,6 +79,35 @@ public sealed class SpinStore
         cmd.Parameters.AddWithValue("$prize", (object?)result.Prize ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$error", (object?)result.Error ?? DBNull.Value);
         cmd.ExecuteNonQuery();
+    }
+
+    public void RecordSavingSession(string account, SavingSessionEvent savingSession, SavingSessionJoinResult result)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO saving_session_attempts (attempted_at, account_number, event_code, event_type, starts_at, ends_at, reward_per_kwh, success, error)
+            VALUES ($at, $account, $code, $type, $starts, $ends, $reward, $success, $error);
+            """;
+        cmd.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToString("o"));
+        cmd.Parameters.AddWithValue("$account", account);
+        cmd.Parameters.AddWithValue("$code", savingSession.Code);
+        cmd.Parameters.AddWithValue("$type", savingSession.EventType);
+        cmd.Parameters.AddWithValue("$starts", savingSession.StartsAt.ToString("o"));
+        cmd.Parameters.AddWithValue("$ends", savingSession.EndsAt.ToString("o"));
+        cmd.Parameters.AddWithValue("$reward", savingSession.RewardPerKwh);
+        cmd.Parameters.AddWithValue("$success", result.Success ? 1 : 0);
+        cmd.Parameters.AddWithValue("$error", (object?)result.Error ?? DBNull.Value);
+        cmd.ExecuteNonQuery();
+    }
+
+    public bool HasSavingSessionAttempt(string eventCode)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT EXISTS (SELECT 1 FROM saving_session_attempts WHERE event_code = $code)";
+        cmd.Parameters.AddWithValue("$code", eventCode);
+        return Convert.ToInt64(cmd.ExecuteScalar()) == 1;
     }
 
     public void Record(string account, FuelType fuel, SpinResult result)
@@ -170,6 +216,51 @@ public sealed class SpinStore
                 lr.IsDBNull(4) ? null : lr.GetString(4),
                 lr.IsDBNull(5) ? null : lr.GetString(5),
                 lr.IsDBNull(6) ? null : lr.GetString(6)));
+        return (summary, attempts);
+    }
+
+    public (SavingSessionSummary Summary, List<SavingSessionAttempt> Attempts) QuerySavingSessions(int limit, bool? success)
+    {
+        var clause = success is not null ? "WHERE success = $success" : "";
+
+        using var conn = Open();
+
+        void Bind(SqliteCommand cmd)
+        {
+            if (success is not null) cmd.Parameters.AddWithValue("$success", success.Value ? 1 : 0);
+        }
+
+        using var summaryCmd = conn.CreateCommand();
+        summaryCmd.CommandText = $"SELECT COUNT(*), COALESCE(SUM(success), 0) FROM saving_session_attempts {clause}";
+        Bind(summaryCmd);
+        using var sr = summaryCmd.ExecuteReader();
+        sr.Read();
+        var total = sr.GetInt32(0);
+        var ok = sr.GetInt32(1);
+        var summary = new SavingSessionSummary(total, ok, total - ok);
+
+        using var listCmd = conn.CreateCommand();
+        listCmd.CommandText = $"""
+            SELECT id, attempted_at, event_code, event_type, starts_at, ends_at, reward_per_kwh, success, error
+            FROM saving_session_attempts {clause}
+            ORDER BY id DESC
+            LIMIT $limit
+            """;
+        Bind(listCmd);
+        listCmd.Parameters.AddWithValue("$limit", limit);
+        var attempts = new List<SavingSessionAttempt>();
+        using var lr = listCmd.ExecuteReader();
+        while (lr.Read())
+            attempts.Add(new SavingSessionAttempt(
+                lr.GetInt64(0),
+                DateTimeOffset.Parse(lr.GetString(1)),
+                lr.GetString(2),
+                lr.GetString(3),
+                DateTimeOffset.Parse(lr.GetString(4)),
+                DateTimeOffset.Parse(lr.GetString(5)),
+                lr.IsDBNull(6) ? null : lr.GetInt32(6),
+                lr.GetInt32(7) == 1,
+                lr.IsDBNull(8) ? null : lr.GetString(8)));
         return (summary, attempts);
     }
 

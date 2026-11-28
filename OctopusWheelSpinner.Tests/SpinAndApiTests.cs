@@ -81,7 +81,7 @@ public sealed class SpinAndApiTests(AppImageFixture fixture)
         var schedule = await response.Content.ReadFromJsonAsync<ScheduleDto>(TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal(["scratch", "spin"], schedule!.Jobs.Select(j => j.Job).Order());
+        Assert.Equal(["saving-session", "scratch", "spin"], schedule!.Jobs.Select(j => j.Job).Order());
         Assert.All(schedule.Jobs, j =>
         {
             Assert.Equal(AppHarness.Never, j.Cron);

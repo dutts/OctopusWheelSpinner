@@ -17,6 +17,17 @@ public sealed record ActiveScratchcard(ScratchcardSession? Session, bool Already
 // Status is the raw ScratchcardStatus enum name, e.g. DID_NOT_WIN or PRIZE_NOT_YET_CLAIMED
 public sealed record ScratchResult(bool Success, string? Status, string? Prize, string? Error);
 
+// EventType is the raw eventType enum name (TURN_DOWN, TURN_UP or WEEKEND_HAPPY_HOUR), Status is UPCOMING, ONGOING or DONE
+public sealed record SavingSessionEvent(
+    int Id, string Code, DateTimeOffset StartsAt, DateTimeOffset EndsAt, string Status, string EventType, int RewardPerKwh, bool DevEvent);
+
+public sealed record SavingSessionsAccount(bool HasJoinedCampaign, bool CanJoinCampaign, List<string> MeterPoints, HashSet<int> JoinedEventIds);
+
+// Account is null when Octopus returns no Saving Sessions data for the account
+public sealed record SavingSessionsState(SavingSessionsAccount? Account, List<SavingSessionEvent> Events);
+
+public sealed record SavingSessionJoinResult(bool Success, string? Error);
+
 // Unknown means not checked yet. The rest are ordered from best to worst: a check across several hosts reports the worst
 public enum Connectivity
 {
@@ -102,6 +113,68 @@ public sealed class OctopusClient(HttpClient http, OctopusOptions options)
         catch (OctopusApiException ex)
         {
             return new ScratchResult(false, null, null, ex.Message);
+        }
+    }
+
+    public async Task<SavingSessionsState> GetSavingSessionsAsync(CancellationToken ct)
+    {
+        var data = await SendAsync($$"""
+            query { savingSessions { account(accountNumber: "{{options.AccountNumber}}") { hasJoinedCampaign canJoinCampaign eligibleMeterPoints { mpan } joinedEvents { eventId } } events { id code startAt endAt status eventType rewardPerKwhInOctoPoints devEvent } } }
+            """, ct);
+        var node = data["savingSessions"];
+
+        var account = node?["account"] is { } a
+            ? new SavingSessionsAccount(
+                a["hasJoinedCampaign"]?.GetValue<bool>() ?? false,
+                a["canJoinCampaign"]?.GetValue<bool>() ?? false,
+                (a["eligibleMeterPoints"]?.AsArray() ?? []).Select(m => m?["mpan"]?.GetValue<string>()).OfType<string>().ToList(),
+                (a["joinedEvents"]?.AsArray() ?? []).Select(e => e?["eventId"]?.GetValue<int>()).OfType<int>().ToHashSet())
+            : null;
+
+        var events = new List<SavingSessionEvent>();
+        foreach (var e in node?["events"]?.AsArray() ?? [])
+        {
+            if (e is null) continue;
+            events.Add(new SavingSessionEvent(
+                e["id"]!.GetValue<int>(),
+                e["code"]!.GetValue<string>(),
+                e["startAt"]!.GetValue<DateTimeOffset>(),
+                e["endAt"]!.GetValue<DateTimeOffset>(),
+                e["status"]!.GetValue<string>(),
+                e["eventType"]!.GetValue<string>(),
+                e["rewardPerKwhInOctoPoints"]?.GetValue<int>() ?? 0,
+                e["devEvent"]?.GetValue<bool>() ?? false));
+        }
+        return new SavingSessionsState(account, events);
+    }
+
+    public async Task<SavingSessionJoinResult> JoinSavingSessionsCampaignAsync(string mpan, CancellationToken ct)
+    {
+        try
+        {
+            await SendAsync($$"""
+                mutation { joinSavingSessionsCampaign(input: { accountNumber: "{{options.AccountNumber}}", mpan: "{{mpan}}" }) { account { number } } }
+                """, ct);
+            return new SavingSessionJoinResult(true, null);
+        }
+        catch (OctopusApiException ex)
+        {
+            return new SavingSessionJoinResult(false, ex.Message);
+        }
+    }
+
+    public async Task<SavingSessionJoinResult> JoinSavingSessionsEventAsync(string eventCode, CancellationToken ct)
+    {
+        try
+        {
+            await SendAsync($$"""
+                mutation { joinSavingSessionsEvent(input: { accountNumber: "{{options.AccountNumber}}", eventCode: "{{eventCode}}" }) { joinedEvent { eventId } } }
+                """, ct);
+            return new SavingSessionJoinResult(true, null);
+        }
+        catch (OctopusApiException ex)
+        {
+            return new SavingSessionJoinResult(false, ex.Message);
         }
     }
 

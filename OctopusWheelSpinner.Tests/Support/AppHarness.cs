@@ -37,7 +37,8 @@ public sealed class AppHarness : IAsyncDisposable
         AppImageFixture fixture,
         Func<MockOctopus, Task> arrange,
         string spinCron = Never,
-        string scratchCron = Never)
+        string scratchCron = Never,
+        string savingSessionCron = Never)
     {
         var ct = TestContext.Current.CancellationToken;
         // A network per test: every mock has the alias "octopus", which would otherwise resolve across tests running in parallel
@@ -48,7 +49,7 @@ public sealed class AppHarness : IAsyncDisposable
         {
             octopus = await MockOctopus.StartAsync(network, ct);
             await arrange(octopus);
-            var app = CreateApp(fixture, network, spinCron, scratchCron)
+            var app = CreateApp(fixture, network, spinCron, scratchCron, savingSessionCron)
                 .WithPortBinding(8080, true)
                 .WithWaitStrategy(Wait.ForUnixContainer().UntilHttpRequestIsSucceeded(r => r.ForPath("/health").ForPort(8080)))
                 .Build();
@@ -74,7 +75,7 @@ public sealed class AppHarness : IAsyncDisposable
     }
 
     /// <summary>A builder for an app container already configured to talk to the mock; the caller chooses how to start it.</summary>
-    public static ContainerBuilder CreateApp(AppImageFixture fixture, INetwork? network, string spinCron, string scratchCron)
+    public static ContainerBuilder CreateApp(AppImageFixture fixture, INetwork? network, string spinCron, string scratchCron, string savingSessionCron = Never)
     {
         var builder = new ContainerBuilder(fixture.Image)
             .WithEnvironment("OCTOPUS_API_KEY", "test-key")
@@ -85,12 +86,15 @@ public sealed class AppHarness : IAsyncDisposable
             .WithEnvironment("NTFY_TOPIC", "test")
             .WithEnvironment("SPIN_CRON", spinCron)
             .WithEnvironment("SCRATCH_CRON", scratchCron)
+            .WithEnvironment("SAVING_SESSION_CRON", savingSessionCron)
             // /app isn't writable by the image's non-root user
             .WithEnvironment("DB_PATH", "/tmp/spins.db");
         return network is null ? builder : builder.WithNetwork(network);
     }
 
     public Task<ScratchesDto> GetScratchesAsync(string query = "") => GetAsync<ScratchesDto>($"/scratches{query}");
+
+    public Task<SavingSessionsDto> GetSavingSessionsAsync(string query = "") => GetAsync<SavingSessionsDto>($"/saving-sessions{query}");
 
     public Task<SpinsDto> GetSpinsAsync(string query = "") => GetAsync<SpinsDto>($"/spins{query}");
 
