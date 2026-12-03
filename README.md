@@ -80,7 +80,7 @@ All configuration is through environment variables.
 | `SPIN_CRON` | no | `0 0 9 1 * ?` | When to spin, as a Quartz cron expression (see below) |
 | `SCRATCH_CRON` | no | `0 0 9 ? * MON` | When to scratch the weekly scratch card, as a Quartz cron expression (see below) |
 | `SAVING_SESSION_CRON` | no | `0 0/30 * * * ?` | When to check for Saving Sessions events to join, as a Quartz cron expression (see below) |
-| `OCTOPUS_API_URL` | no | `https://api.octopus.energy/v1/graphql/` | Override the Octopus token endpoint, for testing against a mock |
+| `OCTOPUS_API_URL` | no | `https://api.oegb-kraken.energy/v1/graphql/` | Override the Octopus token endpoint, for testing against a mock |
 | `OCTOPUS_BACKEND_URL` | no | `https://api.backend.octopus.energy/v1/graphql/` | Override the Octopus backend endpoint, for testing against a mock |
 | `DB_PATH` | no | `data/spins.db` | Where the SQLite database is written |
 | `HEALTH_PORT` | no | `8080` | Port for the HTTP endpoints |
@@ -268,7 +268,7 @@ The response includes the running `version`, and says whether the Octopus API is
 query to the Octopus endpoints, so it does not use your credentials or touch your account:
 
 ```json
-{ "status": "healthy", "version": "1.2.3", "octopus": "slow", "error": "api.octopus.energy: no response within 10s" }
+{ "status": "healthy", "version": "1.2.3", "octopus": "slow", "error": "api.oegb-kraken.energy: no response within 10s" }
 ```
 
 `octopus` is one of:

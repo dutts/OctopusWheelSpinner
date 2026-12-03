@@ -326,6 +326,6 @@ public sealed class OctopusApiException(string message) : Exception(message);
 
 public sealed record OctopusOptions(string ApiKey, string AccountNumber, Uri TokenUrl, Uri BackendUrl)
 {
-    public static readonly Uri DefaultTokenUrl = new("https://api.octopus.energy/v1/graphql/");
+    public static readonly Uri DefaultTokenUrl = new("https://api.oegb-kraken.energy/v1/graphql/");
     public static readonly Uri DefaultBackendUrl = new("https://api.backend.octopus.energy/v1/graphql/");
 }
