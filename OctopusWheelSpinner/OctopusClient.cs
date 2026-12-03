@@ -1,4 +1,5 @@
 using System.Net.Http.Json;
+using System.Net.Sockets;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
@@ -265,7 +266,14 @@ public sealed class OctopusClient(HttpClient http, OctopusOptions options)
             {
                 return new ConnectivityCheck(Connectivity.Unreachable, $"{host}: no connection within {ProbeConnectTimeout.TotalSeconds:0}s");
             }
-            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+            // The type name alone doesn't say whether it was DNS, TLS or a dropped connection. HttpRequestError is often
+            // Unknown for a dropped one, so the underlying socket error (or exception type) is included too
+            catch (HttpRequestException ex)
+            {
+                var cause = ex.GetBaseException() is SocketException socket ? socket.SocketErrorCode.ToString() : ex.GetBaseException().GetType().Name;
+                return new ConnectivityCheck(Connectivity.Unreachable, $"{host}: {nameof(HttpRequestException)} ({ex.HttpRequestError}, {cause})");
+            }
+            catch (OperationCanceledException ex)
             {
                 return new ConnectivityCheck(Connectivity.Unreachable, $"{host}: {ex.GetType().Name}");
             }

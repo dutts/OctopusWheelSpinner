@@ -102,6 +102,14 @@ every second, or to a never-firing date, so nothing waits on real time. App logs
   The image also sets `DOTNET_GCgen0size=0x400000` and `DOTNET_TieredPGO=0`, and the project enables
   `InvariantGlobalization`, to keep memory low (~50 MiB).
 
+## Backend probe failures (open, found 3 Dec 2026)
+
+The health probe logs `api.backend.octopus.energy: HttpRequestException` many times a day (about 130 on 3 Dec), usually
+followed by "reachable again" 30 to 60 seconds later. The cause is unknown, and it isn't the token endpoint's move to
+`api.oegb-kraken.energy`: it was happening before the old address started returning 410s. The probe now logs the
+`HttpRequestError` and the underlying socket error or exception type in brackets; start from those in the live logs.
+Delete this section once it is explained.
+
 ## Deployment
 
 The live instance is at `https://octopuswheelspinner.dutton.family` (`octopus.dutton.family` also still works). From the
